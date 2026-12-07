@@ -1,0 +1,113 @@
+#include "ui/components/Knob.h"
+
+namespace kotoba::kodama::ui
+{
+Knob::Knob(const juce::String& labelText) : label(labelText)
+{
+    setSliderStyle(juce::Slider::RotaryVerticalDrag);
+    setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    setRotaryParameters(-theme::kKnobSweep, theme::kKnobSweep, true);
+    setWantsKeyboardFocus(true);
+    setScrollWheelEnabled(true);
+    setTitle(labelText);
+}
+
+juce::Rectangle<float> Knob::getKnobBounds() const
+{
+    auto b = getLocalBounds().toFloat();
+    b.removeFromBottom(theme::kKnobLabelHeight + theme::kKnobValueHeight);
+    const float d = std::min({theme::kKnobDiameter, b.getWidth() - 14.0f, b.getHeight() - 12.0f}); // shadows
+    return b.withSizeKeepingCentre(d, d);
+}
+
+juce::String Knob::getValueText()
+{
+    auto text = getTextFromValue(getValue());
+    if (unit.isNotEmpty() && !text.endsWith(unit))
+        text << " " << unit;
+    return text;
+}
+
+juce::String Knob::getTooltip()
+{
+    return label + ": " + getValueText();
+}
+
+void Knob::paint(juce::Graphics& g)
+{
+    const auto range = getRotaryParameters();
+    getLookAndFeel().drawRotarySlider(g, 0, 0, getWidth(), getHeight(),
+                                      static_cast<float>(valueToProportionOfLength(getValue())),
+                                      range.startAngleRadians, range.endAngleRadians, *this);
+}
+
+void Knob::mouseDown(const juce::MouseEvent& e)
+{
+    lastDragY = e.position.y;
+    dragProportion = static_cast<float>(valueToProportionOfLength(getValue()));
+    juce::Slider::mouseDown(e); // starts the host gesture (attachment listens for drag start)
+}
+
+void Knob::mouseDrag(const juce::MouseEvent& e)
+{
+    if (!isEnabled())
+        return;
+    const float dy = lastDragY - e.position.y;
+    lastDragY = e.position.y;
+    const float pixels = kDragPixels * (e.mods.isShiftDown() ? kFineFactor : 1.0f);
+    dragProportion = std::clamp(dragProportion + dy / pixels, 0.0f, 1.0f);
+    setValue(proportionOfLengthToValue(dragProportion), juce::sendNotificationSync);
+}
+
+void Knob::mouseDoubleClick(const juce::MouseEvent&)
+{
+    if (!isEnabled())
+        return;
+    setValue(proportionOfLengthToValue(defaultProportion), juce::sendNotificationSync);
+}
+
+void Knob::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (!isEnabled())
+        return;
+    const float dir = w.isReversed ? -1.0f : 1.0f;
+    const float delta = (std::abs(w.deltaY) > std::abs(w.deltaX) ? w.deltaY : -w.deltaX) * dir;
+    nudge(delta * (e.mods.isShiftDown() ? 0.02f : 0.12f));
+}
+
+bool Knob::keyPressed(const juce::KeyPress& k)
+{
+    const bool fine = k.getModifiers().isShiftDown();
+    const float step = fine ? 0.002f : 0.01f;
+    const auto code = k.getKeyCode();
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey)
+        nudge(step);
+    else if (code == juce::KeyPress::downKey || code == juce::KeyPress::leftKey)
+        nudge(-step);
+    else if (code == juce::KeyPress::pageUpKey)
+        nudge(0.1f);
+    else if (code == juce::KeyPress::pageDownKey)
+        nudge(-0.1f);
+    else if (code == juce::KeyPress::homeKey)
+        setValue(proportionOfLengthToValue(defaultProportion), juce::sendNotificationSync);
+    else
+        return false;
+    return true;
+}
+
+void Knob::nudge(float delta)
+{
+    const auto p = std::clamp(static_cast<float>(valueToProportionOfLength(getValue())) + delta, 0.0f, 1.0f);
+    // Integer / choice parameters: make sure a small move still reaches the next step.
+    auto v = proportionOfLengthToValue(p);
+    const auto interval = getInterval();
+    if (interval > 0.0)
+    {
+        const auto current = getValue();
+        v = current + std::round((v - current) / interval) * interval;
+        if (v == current && std::abs(delta) > 0.004f)
+            v = current + (delta > 0 ? interval : -interval);
+    }
+    setValue(v, juce::sendNotificationSync);
+}
+} // namespace kotoba::kodama::ui
