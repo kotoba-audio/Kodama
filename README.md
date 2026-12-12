@@ -28,9 +28,13 @@ L'algorithme est celui du delay du synthé [Nami](https://github.com/kotoba-audi
 Le bypass est celui de l'hôte.
 
 ## Interface
-- **Potards** : glisser verticalement pour régler (Maj pour un réglage fin), molette, double-clic pour revenir à la valeur par défaut. La valeur et son unité s'affichent sous chaque potard.
-- **Sync** et **Ping-pong** : boutons à bascule. Quand Sync est actif, le potard Time est grisé et le sélecteur de division s'active.
-- Le bouton **i** ouvre la page de crédits.
+L'interface suit le design system Kotoba Audio (papier crème, encre, filets, angles droits ; Unageo pour les mots, JetBrains Mono pour les valeurs). Sous le bandeau `KODAMA コダマ`, trois modules numérotés dans l'ordre du signal :
+- **01 Time** : sélecteur **Free / Sync**, potard Time et liste **Division**. En Sync, le potard Time est grisé et la liste de divisions s'active (l'inverse en Free).
+- **02 Feedback** : potards Feedback et Tone, interrupteur **Ping-pong** (vert quand il est actif).
+- **03 Output** : potards Mix et Output.
+- **Potards** : glisser verticalement pour régler (Maj pour un réglage fin), molette, flèches du clavier, double-clic (ou Origine) pour revenir à la valeur par défaut. La valeur et son unité s'affichent sous chaque potard.
+- **Division** : clic (ou Entrée / Espace) pour ouvrir la liste, molette et flèches pour passer d'une valeur à l'autre.
+- Le bouton **About** du bandeau ouvre la page de crédits ; il devient **Close** (ou Échap) pour la refermer.
 - La fenêtre est redimensionnable de 75 à 200 % (proportions conservées) et se souvient de sa taille.
 
 ![Page de crédits](docs/credits.png)
@@ -40,6 +44,7 @@ Le bypass est celui de l'hôte.
 ### Prérequis
 - CMake ≥ 3.25, un compilateur C++20 (GCC 11+, Clang 14+, MSVC 2022, Xcode 15+), Ninja recommandé.
 - JUCE 8.0.15 et Catch2 sont téléchargés automatiquement par CMake (`FetchContent`).
+- Le design system Kotoba Audio (module JUCE `kotoba_ui` et ses polices) est pris dans `../DesignSystem` s'il est présent à côté du dépôt, sinon téléchargé depuis `github.com/kotoba-audio/DesignSystem`. Option `KOTOBA_DESIGN_SYSTEM_DIR` pour un autre chemin.
 - **Linux** : dépendances système de JUCE.
   - Debian/Ubuntu :
     ```sh
@@ -67,6 +72,9 @@ Les binaires sont dans `build/Kodama_artefacts/` (sous-dossier `Release` en mode
 | Option CMake | Défaut | Rôle |
 |---|---|---|
 | `KODAMA_BUILD_TESTS` | `ON` | Compile la suite de tests Catch2 |
+| `KOTOBA_DESIGN_SYSTEM_DIR` | `../DesignSystem` | Dossier du design system Kotoba Audio |
+
+Les captures `docs/interface.png` et `docs/credits.png` sont produites par les tests : `KODAMA_SNAPSHOT_DIR=/chemin ctest --test-dir build -R Editor` écrit `editor_100.png`, `credits_100.png` (et les variantes 200 % et thème sombre) dans ce dossier.
 
 ## Installation
 Chaque push sur `main` lance le workflow GitHub Actions *Build VST3*. Il compile le plugin pour Windows, macOS et Linux, puis publie une [release](https://github.com/kotoba-audio/Kodama/releases) `v<version>-build.<n>` (la version vient de `CMakeLists.txt`) avec `Kodama-VST3-Windows-x64.zip`, `Kodama-VST3-macOS-Universal.zip` et `Kodama-VST3-Linux-x64.zip`. Le Launcher Kotoba Audio installe ces releases automatiquement.
@@ -79,4 +87,4 @@ Chaque push sur `main` lance le workflow GitHub Actions *Build VST3*. Il compile
 ## Licences
 - Code : licence MIT, voir `LICENSE`.
 - JUCE est sous licence AGPLv3 ou licence commerciale JUCE ; Catch2 (tests uniquement) sous licence Boost 1.0.
-- Les polices intégrées (Montserrat, Noto Sans Mono) sont sous licence SIL Open Font License 1.1. Voir `resources/fonts/`.
+- Les polices intégrées (Unageo, JetBrains Mono, Kotoba Kana dérivée de Noto Sans CJK JP) viennent du design system Kotoba Audio et sont sous licence SIL Open Font License 1.1. Voir `fonts/` dans le dépôt DesignSystem.

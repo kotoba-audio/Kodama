@@ -1,5 +1,8 @@
 #include "plugin/PluginEditor.h"
-#include "ui/Materials.h"
+
+#ifndef KODAMA_VERSION_STRING
+#define KODAMA_VERSION_STRING "dev"
+#endif
 
 namespace kotoba::kodama
 {
@@ -8,46 +11,47 @@ using namespace ui;
 namespace
 {
 constexpr int kW = theme::kDesignWidth, kH = theme::kDesignHeight;
-constexpr float kCardPad = 14.0f;
-constexpr float kCardHeader = 56.0f;
-const juce::Rectangle<float> kWordmarkArea{28.0f, 12.0f, 300.0f, 48.0f};
+constexpr int kCreditsButtonWidth = 96;
+constexpr int kSwitchWidth = 36; ///< the square switch drawn by kotoba::LookAndFeel::drawToggleButton
 
 constexpr std::pair<Param, const char*> kKnobs[] = {
     {Param::Time, "Time"}, {Param::Feedback, "Feedback"}, {Param::Tone, "Tone"},
     {Param::Mix, "Mix"},   {Param::Output, "Output"},
 };
-} // namespace
 
-juce::Rectangle<float> KodamaEditor::cardBounds()
+int textWidth(const juce::Component& c, const kotoba::TextStyle& style, const juce::String& text)
 {
-    return {16.0f, 84.0f, static_cast<float>(kW) - 32.0f, static_cast<float>(kH) - 100.0f};
+    return juce::GlyphArrangement::getStringWidthInt(kotoba::fontFor(c, style), kotoba::applyCase(text, style));
 }
+
+/** Width a panel header needs: number, title and an accessory on the right. */
+int headerWidth(const kotoba::Panel& panel, const juce::String& number, const juce::String& title,
+                int accessoryWidth)
+{
+    using namespace kotoba;
+    return space::lg + size::border + textWidth(panel, type::valueSm, number) + space::sm + textWidth(panel, type::heading, title) +
+           space::xl + accessoryWidth + space::lg + size::border;
+}
+
+/** Lays `items` out side by side in `row`, each centred in an equal share of it. */
+void layoutRow(juce::Rectangle<int> row, std::initializer_list<std::pair<juce::Component*, int>> items)
+{
+    const int slot = row.getWidth() / static_cast<int>(items.size());
+    for (const auto& [component, width] : items)
+        component->setBounds(
+            row.removeFromLeft(slot).withSizeKeepingCentre(std::min(width, slot), row.getHeight()));
+}
+} // namespace
 
 void KodamaEditor::Canvas::paint(juce::Graphics& g)
 {
-    using namespace theme;
-    materials::drawBackdrop(g, getLocalBounds().toFloat());
-
-    materials::drawWordmark(g, kWordmarkArea, "Kodama");
-    materials::drawText(g, "Kotoba Audio", kWordmarkArea.withY(kWordmarkArea.getBottom()).withHeight(14.0f),
-                        juce::Justification::centredLeft, colour::textDim);
-
-    // The card's blurred shadows never change: cached.
-    const auto card = cardBounds();
-    const float margin = 24.0f;
-    materials::drawCached(g, card.expanded(margin), "card",
-                          [margin](juce::Graphics& ig, juce::Rectangle<float> local)
-                          {
-                              juce::Path p;
-                              p.addRoundedRectangle(local.reduced(margin), kCardRadius);
-                              materials::raised(ig, p, kElevationCard);
-                          });
-    const auto header = card.reduced(kCardPad + 8.0f, 0.0f).withHeight(kCardHeader);
-    materials::drawText(g, "Delay", header, juce::Justification::centredLeft, colour::textStrong, Face::Title,
-                        kTitleSize, false);
+    g.fillAll(kotoba::paletteFor(*this).bg);
 }
 
-KodamaEditor::KodamaEditor(KodamaProcessor& p) : AudioProcessorEditor(p), processor(p)
+KodamaEditor::KodamaEditor(KodamaProcessor& p)
+    : AudioProcessorEditor(p), processor(p),
+      header("Kodama", juce::String::fromUTF8("\xe3\x82\xb3\xe3\x83\x80\xe3\x83\x9e"), // KODAMA in katakana
+             "v" KODAMA_VERSION_STRING)
 {
     setLookAndFeel(&lookAndFeel);
     setTitle("Kodama");
@@ -55,6 +59,10 @@ KodamaEditor::KodamaEditor(KodamaProcessor& p) : AudioProcessorEditor(p), proces
     canvas.setSize(kW, kH);
     canvas.setOpaque(true);
     auto& state = processor.getState();
+
+    canvas.addAndMakeVisible(header);
+    for (auto* panel : getPanels())
+        canvas.addAndMakeVisible(panel);
 
     for (const auto& [param, label] : kKnobs)
     {
@@ -68,53 +76,44 @@ KodamaEditor::KodamaEditor(KodamaProcessor& p) : AudioProcessorEditor(p), proces
         b.knob->setDescription(spec.name);
         b.attachment =
             std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(state, spec.id, *b.knob);
-        canvas.addAndMakeVisible(*b.knob);
+        auto& panel = param == Param::Time ? timePanel
+                      : (param == Param::Feedback || param == Param::Tone) ? feedbackPanel
+                                                                             : outputPanel;
+        panel.addAndMakeVisible(*b.knob);
         knobs.push_back(std::move(b));
     }
 
-    auto makeToggle = [&state, this](BoundToggle& t, Param param, const juce::String& text)
-    {
-        t.button = std::make_unique<juce::TextButton>(text);
-        t.button->setClickingTogglesState(true);
-        t.button->setTooltip(paramSpec(param).name);
-        t.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            state, paramSpec(param).id, *t.button);
-        canvas.addAndMakeVisible(*t.button);
-    };
-    makeToggle(sync, Param::Sync, "Sync");
-    makeToggle(pingPong, Param::PingPong, "Ping-pong");
+    // Sync: FREE | SYNC, bound to the bool parameter.
+    syncSelector.setTitle(paramSpec(Param::Sync).name);
+    syncSelector.setDescription("Free time in ms, or synced to the host tempo");
+    syncAttachment = std::make_unique<juce::ParameterAttachment>(
+        *state.getParameter(paramSpec(Param::Sync).id),
+        [this](float v) { syncSelector.setSelectedIndex(v >= 0.5f ? 1 : 0, juce::dontSendNotification); });
+    syncSelector.onChange = [this](int i) { syncAttachment->setValueAsCompleteGesture(i == 1 ? 1.0f : 0.0f); };
+    syncAttachment->sendInitialUpdate();
+    timePanel.addAndMakeVisible(syncSelector);
 
     auto* divParam =
         dynamic_cast<juce::AudioParameterChoice*>(state.getParameter(paramSpec(Param::Division).id));
     jassert(divParam != nullptr);
-    division = std::make_unique<ChoiceSelector>(*divParam, "Div");
-    canvas.addAndMakeVisible(*division);
+    division = std::make_unique<ChoiceSelector>(*divParam, "Division");
+    division->setBodyHeight(theme::kKnobDiameter);
+    timePanel.addAndMakeVisible(*division);
+
+    pingPong.setTooltip(paramSpec(Param::PingPong).name);
+    pingPongAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        state, paramSpec(Param::PingPong).id, pingPong);
+    feedbackPanel.addAndMakeVisible(pingPong);
 
     creditsButton.setTooltip("About Kodama / credits");
     creditsButton.setTitle("Credits");
-    creditsButton.onClick = [this] { showCredits(true); };
-    canvas.addAndMakeVisible(creditsButton);
-
-    // Layout (design canvas coordinates).
-    creditsButton.setBounds(kW - 28 - 46, 15, 46, 42);
-    const auto card = cardBounds();
-    auto header = card.reduced(kCardPad, 0.0f)
-                      .withHeight(kCardHeader)
-                      .withSizeKeepingCentre(card.getWidth() - 2.0f * kCardPad, 40.0f);
-    division->setBounds(header.removeFromRight(170.0f).withSizeKeepingCentre(170.0f, 34.0f).toNearestInt());
-    header.removeFromRight(6.0f);
-    pingPong.button->setBounds(
-        header.removeFromRight(104.0f).withSizeKeepingCentre(104.0f, 40.0f).toNearestInt());
-    sync.button->setBounds(header.removeFromRight(76.0f).withSizeKeepingCentre(76.0f, 40.0f).toNearestInt());
-
-    auto row = card.reduced(kCardPad).withTrimmedTop(kCardHeader - kCardPad);
-    const float w = row.getWidth() / static_cast<float>(knobs.size());
-    for (auto& k : knobs)
-        k.knob->setBounds(row.removeFromLeft(w).toNearestInt());
+    creditsButton.onClick = [this] { showCredits(!credits.isVisible()); };
+    header.addAndMakeVisible(creditsButton);
 
     canvas.addChildComponent(credits);
-    credits.setBounds(canvas.getLocalBounds());
+    credits.onVisibilityChanged = [this](bool shown) { creditsButton.setButtonText(shown ? "Close" : "About"); };
 
+    layout();
     refresh();
 
     // Size: stored scale, clamped to what fits on the main display.
@@ -132,6 +131,64 @@ KodamaEditor::~KodamaEditor()
 {
     stopTimer();
     setLookAndFeel(nullptr);
+}
+
+void KodamaEditor::layout()
+{
+    using namespace kotoba;
+    auto area = canvas.getLocalBounds();
+
+    header.setBounds(area.removeFromTop(PluginHeader::preferredHeight));
+    creditsButton.setBounds(header.getContentArea()
+                                .removeFromRight(kCreditsButtonWidth)
+                                .withSizeKeepingCentre(kCreditsButtonWidth, size::controlHeightCompact));
+    credits.setBounds(area);
+
+    // Widths: what each panel needs (header or content, whichever is wider),
+    // then the remaining space shared equally.
+    const int knobColumn = theme::kKnobColumnWidth;
+    int divisionWidth = knobColumn;
+    for (const auto& choice : paramChoices(Param::Division))
+        divisionWidth = std::max(divisionWidth, textWidth(*division, type::value, choice) + 2 * space::md + 18);
+    const int syncWidth = syncSelector.getIdealWidth();
+    const int pingPongWidth = kSwitchWidth + space::sm + textWidth(pingPong, type::label, pingPong.getButtonText()) + 4;
+
+    const int contentPad = 2 * (space::lg + size::border);
+    int need[3] = {
+        std::max(headerWidth(timePanel, "01", "Time", syncWidth), contentPad + knobColumn + divisionWidth + space::lg),
+        std::max(headerWidth(feedbackPanel, "02", "Feedback", pingPongWidth), contentPad + 2 * knobColumn),
+        std::max(headerWidth(outputPanel, "03", "Output", 0), contentPad + 2 * knobColumn),
+    };
+
+    area.reduce(theme::kMargin, theme::kMargin);
+    const int spare = area.getWidth() - (need[0] + need[1] + need[2]) - 2 * theme::kPanelGap;
+    jassert(spare >= 0); // the design canvas is wide enough for every panel
+    const auto panels = getPanels();
+    for (size_t i = 0; i < panels.size(); ++i)
+    {
+        const int w = i + 1 == panels.size() ? area.getWidth() : need[i] + spare / 3;
+        panels[i]->setBounds(area.removeFromLeft(w));
+        area.removeFromLeft(theme::kPanelGap);
+    }
+
+    auto knobRow = [](const Panel& panel)
+    {
+        const auto c = panel.getContentArea().reduced(space::lg, 0);
+        return c.withSizeKeepingCentre(c.getWidth(), Knob::getIdealHeight());
+    };
+
+    // 01 TIME: FREE | SYNC in the header; the Time knob and the division list.
+    syncSelector.setBounds(timePanel.getHeaderAccessoryArea(syncWidth).withSizeKeepingCentre(
+        syncWidth, size::controlHeightCompact));
+    layoutRow(knobRow(timePanel), {{getKnob(Param::Time), knobColumn}, {division.get(), divisionWidth}});
+
+    // 02 FEEDBACK: ping-pong switch in the header; amount and tone.
+    pingPong.setBounds(feedbackPanel.getHeaderAccessoryArea(pingPongWidth).withSizeKeepingCentre(pingPongWidth, 24));
+    layoutRow(knobRow(feedbackPanel),
+              {{getKnob(Param::Feedback), knobColumn}, {getKnob(Param::Tone), knobColumn}});
+
+    // 03 OUTPUT: dry / wet mix and output gain.
+    layoutRow(knobRow(outputPanel), {{getKnob(Param::Mix), knobColumn}, {getKnob(Param::Output), knobColumn}});
 }
 
 ui::Knob* KodamaEditor::getKnob(Param p) noexcept
@@ -156,7 +213,7 @@ float KodamaEditor::fittingScale(float wanted)
 
 void KodamaEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(theme::colour::surface);
+    g.fillAll(lookAndFeel.palette().bg);
 }
 
 void KodamaEditor::resized()
@@ -170,6 +227,13 @@ void KodamaEditor::setScale(float s)
 {
     s = std::clamp(s, theme::kMinScale, theme::kMaxScale);
     setSize(juce::roundToInt(kW * s), juce::roundToInt(kH * s));
+}
+
+void KodamaEditor::setTheme(kotoba::Theme theme)
+{
+    lookAndFeel.setTheme(theme);
+    sendLookAndFeelChange();
+    repaint();
 }
 
 void KodamaEditor::showCredits(bool shouldShow)

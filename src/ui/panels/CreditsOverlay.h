@@ -1,25 +1,29 @@
 #pragma once
 
-#include "ui/Materials.h"
+#include "ui/Theme.h"
 
 namespace kotoba::kodama::ui
 {
-/** "About / credits" page (modelled on Nami's): a raised card over a frosted
-    veil, in two columns. Closes with the × button, Escape, or a click outside
-    the card. */
+/** "About / credits" page. It covers the editor below the plug-in header (the
+    header's About button becomes Close while it is shown): two columns of
+    credits separated by a hairline. Closes with Escape or the header button. */
 class CreditsOverlay final : public juce::Component
 {
 public:
     CreditsOverlay();
 
-    /** Shows the overlay over its parent and takes keyboard focus. */
+    /** Shows the page and takes keyboard focus. */
     void show();
     void hide();
 
+    /** Called after the page is shown or hidden (the editor updates its button). */
+    std::function<void(bool shown)> onVisibilityChanged;
+
     void paint(juce::Graphics&) override;
     void resized() override;
-    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent&) override {} // swallow clicks: the page is opaque
     bool keyPressed(const juce::KeyPress&) override;
+    void lookAndFeelChanged() override;
 
     struct Section
     {
@@ -30,20 +34,20 @@ public:
     /** The credits content (also used by the tests). */
     static std::vector<Section> sections();
 
-    static constexpr float kCardWidth = 664.0f;
-    static constexpr float kCardHeight = 304.0f;
-    static constexpr float kLeftColumnWidth = 260.0f;
-    static constexpr float kColumnGap = 24.0f;
-    static constexpr float kLineIndent = 12.0f;
-    static constexpr float kLineFontSize = 11.0f;
-    /** Width available to a credits line in `column` (indent excluded). */
-    static float lineWidth(int column);
+    /** Page size: the canvas below the plug-in header. */
+    static constexpr int kWidth = theme::kDesignWidth;
+    static constexpr int kHeight = theme::kDesignHeight - kotoba::size::pluginHeaderHeight;
+    static constexpr int kPadX = kotoba::space::xxl, kPadY = kotoba::space::xl;
+    static constexpr int kColumnGap = 2 * kotoba::space::xxl;
+    static constexpr int kColumnWidth = (kWidth - 2 * kPadX - kColumnGap) / 2;
+    static constexpr int kCaptionHeight = 16, kLineHeight = 17, kSectionGap = 10;
+    /** Width available to a credits line (type::body). */
+    static constexpr int lineWidth(int /*column*/) { return kColumnWidth; }
 
     static constexpr const char* kRepositoryUrl = "https://github.com/kotoba-audio/Kodama";
 
 private:
-    juce::Rectangle<float> cardBounds() const;
-    juce::TextButton close{juce::CharPointer_UTF8("\xc3\x97")};
+    juce::Rectangle<int> column(int index) const;
     juce::HyperlinkButton repoLink;
 };
 } // namespace kotoba::kodama::ui

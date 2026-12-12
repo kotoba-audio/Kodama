@@ -2,14 +2,14 @@
 
 namespace kotoba::kodama::ui
 {
-ChoiceSelector::ChoiceSelector(juce::AudioParameterChoice& param, const juce::String& captionText)
+ChoiceSelector::ChoiceSelector(juce::AudioParameterChoice& param, const juce::String& labelText)
     : parameter(param), attachment(parameter,
                                    [this](float v)
                                    {
                                        index = std::clamp(juce::roundToInt(v), 0, count - 1);
                                        repaint();
                                    }),
-      choices(param.choices), caption(captionText), count(std::max(1, param.choices.size()))
+      choices(param.choices), label(labelText), count(std::max(1, param.choices.size()))
 {
     setWantsKeyboardFocus(true);
     setTitle(param.getName(64));
@@ -31,43 +31,55 @@ void ChoiceSelector::step(int delta)
     setIndex(((index + delta) % count + count) % count);
 }
 
+void ChoiceSelector::setBodyHeight(int height)
+{
+    bodyHeight = std::max(kotoba::size::controlHeight, height);
+    repaint();
+}
+
+juce::Rectangle<int> ChoiceSelector::getBoxBounds() const
+{
+    return getLocalBounds()
+        .withHeight(std::min(bodyHeight, getHeight()))
+        .withSizeKeepingCentre(getWidth(), kotoba::size::controlHeight);
+}
+
 void ChoiceSelector::paint(juce::Graphics& g)
 {
-    using namespace theme;
-    const auto r = getLocalBounds().toFloat().reduced(3.0f);
-    juce::Path pill;
-    pill.addRoundedRectangle(r, std::min(r.getHeight() * 0.5f, 12.0f));
-    materials::insetRounded(g, r, 12.0f, 2.5f);
-    if (hasKeyboardFocus(false))
-    {
-        g.setColour(colour::accent.withAlpha(0.6f));
-        g.strokePath(pill, juce::PathStrokeType(1.2f));
-    }
+    const auto& p = kotoba::paletteFor(*this);
+    const bool enabled = isEnabled();
+    const bool focused = hasKeyboardFocus(false);
+    const auto box = getBoxBounds().toFloat();
 
-    auto text = r.reduced(r.getHeight() * 0.45f, 0.0f);
-    // Small chevron on the right: "this opens a list".
-    const auto chev = text.removeFromRight(8.0f).withSizeKeepingCentre(7.0f, 4.0f);
-    juce::Path v;
-    v.startNewSubPath(chev.getX(), chev.getY());
-    v.lineTo(chev.getCentreX(), chev.getBottom());
-    v.lineTo(chev.getRight(), chev.getY());
-    g.setColour(colour::textDim);
-    g.strokePath(v, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    text.removeFromRight(4.0f);
+    g.setColour(enabled && isMouseOver(true) ? p.bgHover : p.bg);
+    g.fillRect(box);
+    g.setColour(focused ? p.ink : (enabled ? p.frame : p.lineSubtle));
+    g.drawRect(box, focused ? 2.0f : static_cast<float>(kotoba::size::border));
 
-    if (caption.isNotEmpty())
+    auto inner = box.reduced(static_cast<float>(kotoba::space::md), 0.0f);
+    const auto textColour = enabled ? p.text : p.textMuted;
+
+    // Chevron on the right, as on the design system's combo box: "this opens a list".
+    const auto c = inner.removeFromRight(10.0f).getCentre();
+    juce::Path chevron;
+    chevron.startNewSubPath(c.x - 4.0f, c.y - 2.0f);
+    chevron.lineTo(c.x, c.y + 2.0f);
+    chevron.lineTo(c.x + 4.0f, c.y - 2.0f);
+    g.setColour(textColour);
+    g.strokePath(chevron,
+                 juce::PathStrokeType(1.5f, juce::PathStrokeType::mitered, juce::PathStrokeType::square));
+
+    g.setFont(kotoba::fontFor(*this, kotoba::type::value));
+    g.drawFittedText(choices[index], inner.withTrimmedRight(4.0f).toNearestInt(),
+                     juce::Justification::centredLeft, 1);
+
+    if (label.isNotEmpty())
     {
-        const auto capW =
-            juce::GlyphArrangement::getStringWidth(font(Face::Label, kLabelSize), caption.toUpperCase()) +
-            static_cast<float>(caption.length()) * kLabelTracking * kLabelSize + 8.0f;
-        materials::drawText(g, caption, text.removeFromLeft(capW), juce::Justification::centredLeft,
-                            colour::textDim);
+        const auto row = getLocalBounds().withTrimmedTop(bodyHeight + kotoba::space::sm).withHeight(16);
+        g.setColour(textColour);
+        g.setFont(kotoba::fontFor(*this, kotoba::type::label));
+        g.drawFittedText(kotoba::applyCase(label, kotoba::type::label), row, juce::Justification::centred, 1);
     }
-    const float size = std::min(12.5f, r.getHeight() * 0.48f);
-    materials::drawText(g, choices[index], text,
-                        caption.isNotEmpty() ? juce::Justification::centredRight
-                                             : juce::Justification::centredLeft,
-                        isEnabled() ? colour::textStrong : colour::textDim, Face::Title, size, false);
 }
 
 void ChoiceSelector::mouseDown(const juce::MouseEvent&)
@@ -110,7 +122,11 @@ void ChoiceSelector::showMenu()
     juce::PopupMenu menu;
     for (int i = 0; i < count; ++i)
         menu.addItem(i + 1, choices[i], true, i == index);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMinimumWidth(getWidth()),
+    const auto box = getBoxBounds();
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea(localAreaToGlobal(box))
+                           .withMinimumWidth(box.getWidth()),
                        [safe = juce::Component::SafePointer<ChoiceSelector>(this)](int result)
                        {
                            if (safe != nullptr && result > 0)

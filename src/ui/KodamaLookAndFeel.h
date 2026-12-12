@@ -4,30 +4,14 @@
 
 namespace kotoba::kodama::ui
 {
-/** Central drawing code for every standard widget (knobs, pill buttons,
-    tooltips, menus), adapted from Nami's look-and-feel. Custom components use
-    the same `materials` primitives so depth and palette stay consistent. */
-class KodamaLookAndFeel final : public juce::LookAndFeel_V4
+/** The Kotoba Audio look-and-feel, with one Kodama-specific change: the only
+    pop-up menu of the plug-in lists sync divisions (1/8 D, 1/4 T…), which are
+    values, so its items use the mono face like every other read-out. */
+class KodamaLookAndFeel final : public kotoba::LookAndFeel
 {
 public:
-    KodamaLookAndFeel();
+    using kotoba::LookAndFeel::LookAndFeel;
 
-    void drawRotarySlider(juce::Graphics&, int x, int y, int w, int h, float pos, float startAngle,
-                          float endAngle, juce::Slider&) override;
-
-    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted,
-                              bool down) override;
-    void drawButtonText(juce::Graphics&, juce::TextButton&, bool highlighted, bool down) override;
-
-    juce::Rectangle<int> getTooltipBounds(const juce::String& tipText, juce::Point<int> screenPos,
-                                          juce::Rectangle<int> parentArea) override;
-    void drawTooltip(juce::Graphics&, const juce::String& text, int width, int height) override;
-
-    void drawPopupMenuBackground(juce::Graphics&, int width, int height) override;
-    juce::Font getPopupMenuFont() override;
-
-    /** The knob body: inset well, glowing value arc (from `origin`), raised dome with an accent dot. */
-    static void drawKnob(juce::Graphics& g, juce::Rectangle<float> bounds, float proportion, float origin,
-                         bool focused, bool hovered);
+    juce::Font getPopupMenuFont() override { return font(kotoba::type::value); }
 };
 } // namespace kotoba::kodama::ui

@@ -16,7 +16,8 @@ option(KODAMA_BUILD_TESTS "Build the Catch2 test-suite" ON)
 include(cmake/Dependencies.cmake)
 
 # ---------------------------------------------------------------------------
-# KodamaCore: every DSP / state / UI source, shared by the plugin and the tests.
+# KodamaCore: every DSP / state / UI source, shared by the plugin and the tests
+# (each of them also links the design system with kotoba_ui_add_to).
 # INTERFACE library => sources are compiled into each consumer, which keeps
 # JUCE's module model happy (each binary gets exactly one copy of the modules).
 # ---------------------------------------------------------------------------
@@ -41,20 +42,21 @@ target_compile_definitions(KodamaCore INTERFACE
     KODAMA_VERSION_STRING="${PROJECT_VERSION}")
 
 target_link_libraries(KodamaCore INTERFACE
-    KodamaResources
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_recommended_config_flags)
 
-# Embedded fonts (SIL OFL 1.1, licences in resources/fonts).
-juce_add_binary_data(KodamaResources
-    NAMESPACE KodamaData
-    HEADER_NAME KodamaData.h
-    SOURCES
-        ${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/Montserrat-Bold.otf
-        ${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/Montserrat-SemiBold.otf
-        ${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/NotoSansMono-Medium.ttf)
-set_target_properties(KodamaResources PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Kotoba Audio design system: JUCE module kotoba_ui (tokens, LookAndFeel,
+# components) and its embedded fonts (Unageo, JetBrains Mono, Kotoba Kana; SIL OFL 1.1).
+# Uses the sibling checkout ../DesignSystem when present, otherwise fetches it.
+set(KOTOBA_DESIGN_SYSTEM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../DesignSystem" CACHE PATH "Kotoba Audio design system")
+if(NOT EXISTS "${KOTOBA_DESIGN_SYSTEM_DIR}/juce/KotobaUI.cmake")
+    include(FetchContent)
+    FetchContent_Declare(KotobaDesignSystem GIT_REPOSITORY https://github.com/kotoba-audio/DesignSystem.git GIT_TAG main GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(KotobaDesignSystem)
+    set(KOTOBA_DESIGN_SYSTEM_DIR "${kotobadesignsystem_SOURCE_DIR}")
+endif()
+include("${KOTOBA_DESIGN_SYSTEM_DIR}/juce/KotobaUI.cmake")
 
 # ---------------------------------------------------------------------------
 # Plugin
@@ -94,6 +96,7 @@ target_link_libraries(Kodama PRIVATE
     juce::juce_recommended_warning_flags
     juce::juce_recommended_lto_flags
     KodamaWarningOverrides)
+kotoba_ui_add_to(Kodama)
 
 # ---------------------------------------------------------------------------
 # Tests

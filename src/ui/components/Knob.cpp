@@ -6,18 +6,24 @@ Knob::Knob(const juce::String& labelText) : label(labelText)
 {
     setSliderStyle(juce::Slider::RotaryVerticalDrag);
     setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    setRotaryParameters(-theme::kKnobSweep, theme::kKnobSweep, true);
+    // Same sweep as kotoba::Knob (7:30 to 4:30).
+    setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
     setWantsKeyboardFocus(true);
     setScrollWheelEnabled(true);
     setTitle(labelText);
 }
 
+int Knob::getIdealHeight() noexcept
+{
+    return theme::kKnobDiameter + kGap + kLabelHeight + kValueHeight;
+}
+
 juce::Rectangle<float> Knob::getKnobBounds() const
 {
     auto b = getLocalBounds().toFloat();
-    b.removeFromBottom(theme::kKnobLabelHeight + theme::kKnobValueHeight);
-    const float d = std::min({theme::kKnobDiameter, b.getWidth() - 14.0f, b.getHeight() - 12.0f}); // shadows
-    return b.withSizeKeepingCentre(d, d);
+    const auto d = std::min({static_cast<float>(theme::kKnobDiameter), b.getWidth(),
+                             b.getHeight() - static_cast<float>(kGap + kLabelHeight + kValueHeight)});
+    return b.removeFromTop(d).withSizeKeepingCentre(d, d);
 }
 
 juce::String Knob::getValueText()
@@ -35,10 +41,83 @@ juce::String Knob::getTooltip()
 
 void Knob::paint(juce::Graphics& g)
 {
-    const auto range = getRotaryParameters();
-    getLookAndFeel().drawRotarySlider(g, 0, 0, getWidth(), getHeight(),
-                                      static_cast<float>(valueToProportionOfLength(getValue())),
-                                      range.startAngleRadians, range.endAngleRadians, *this);
+    const auto& p = kotoba::paletteFor(*this);
+    const auto knob = getKnobBounds();
+    const auto proportion = static_cast<float>(valueToProportionOfLength(getValue()));
+
+    if (originProportion > 0.0f && originProportion < 1.0f)
+        drawFromOrigin(g, knob, proportion);
+    else
+    {
+        const auto r = getRotaryParameters();
+        const auto k = knob.getSmallestIntegerContainer();
+        getLookAndFeel().drawRotarySlider(g, k.getX(), k.getY(), k.getWidth(), k.getHeight(), proportion,
+                                          r.startAngleRadians, r.endAngleRadians, *this);
+    }
+
+    // Name and value, as in kotoba::Knob.
+    auto area = getLocalBounds().withTrimmedTop(juce::roundToInt(knob.getBottom()) + kGap);
+    g.setColour(isEnabled() ? p.text : p.textMuted);
+    g.setFont(kotoba::fontFor(*this, kotoba::type::label));
+    g.drawFittedText(kotoba::applyCase(label, kotoba::type::label), area.removeFromTop(kLabelHeight),
+                     juce::Justification::centred, 1);
+
+    g.setColour(p.textMuted);
+    g.setFont(kotoba::fontFor(*this, kotoba::type::valueSm));
+    g.drawFittedText(getValueText(), area.removeFromTop(kValueHeight), juce::Justification::centred, 1);
+}
+
+/** kotoba::LookAndFeel::drawRotarySlider with the value arc starting at
+    `originProportion` instead of the minimum (or the centre, for setBipolar):
+    same geometry, strokes and palette roles. */
+void Knob::drawFromOrigin(juce::Graphics& g, juce::Rectangle<float> bounds, float proportion)
+{
+    const auto& p = kotoba::paletteFor(*this);
+    const auto enabled = isEnabled();
+    const auto hot = enabled && isMouseOverOrDragging();
+    const auto r = getRotaryParameters();
+    const auto angleFor = [&r](float t)
+    { return r.startAngleRadians + t * (r.endAngleRadians - r.startAngleRadians); };
+
+    const auto diameter = std::min(bounds.getWidth(), bounds.getHeight());
+    const auto centre = bounds.getCentre();
+    const auto stroke = static_cast<float>(kotoba::size::knobValueStroke);
+    const auto arcRadius = diameter * 0.5f - stroke * 0.5f - 1.0f;
+    const auto strokeType = juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::butt);
+
+    juce::Path track;
+    track.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, r.startAngleRadians, r.endAngleRadians,
+                        true);
+    g.setColour(hot ? p.line : p.lineSubtle);
+    g.strokePath(track, strokeType);
+
+    const auto from = angleFor(originProportion), angle = angleFor(proportion);
+    if (std::abs(angle - from) > 0.001f)
+    {
+        juce::Path value;
+        value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, std::min(from, angle),
+                            std::max(from, angle), true);
+        g.setColour(enabled ? p.value : p.textMuted);
+        g.strokePath(value, strokeType);
+    }
+
+    const auto bodyRadius = arcRadius - stroke * 0.5f - std::max(3.0f, diameter * 0.07f);
+    const auto body = juce::Rectangle<float>(bodyRadius * 2.0f, bodyRadius * 2.0f).withCentre(centre);
+    g.setColour(p.bg);
+    g.fillEllipse(body);
+    g.setColour(enabled ? p.frame : p.lineSubtle);
+    g.drawEllipse(body, static_cast<float>(kotoba::size::border));
+
+    g.setColour(enabled ? p.text : p.textMuted);
+    g.drawLine({centre.getPointOnCircumference(bodyRadius * 0.3f, angle),
+                centre.getPointOnCircumference(bodyRadius - 3.0f, angle)},
+               2.0f);
+
+    if (hasKeyboardFocus(true))
+    {
+        g.setColour(p.text);
+        g.drawRect(bounds.withSizeKeepingCentre(diameter, diameter), 1.0f);
+    }
 }
 
 void Knob::mouseDown(const juce::MouseEvent& e)
